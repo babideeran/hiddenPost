@@ -28,6 +28,7 @@ local function getPartCorners(part)
 	return corners
 end
 
+--Line of sight
 local function LOS(model1, model2, maxdis)
 	--model1 will be always the observer and it will be the model itself
 
@@ -40,23 +41,37 @@ local function LOS(model1, model2, maxdis)
 		parts = { [1] = model2 }
 	end
 
+	local filterDes = { model1 } -- this table will hold our filters , as roblox doesnt allow appending the filterTable directly
+
 	local rayCastParams = RaycastParams.new()
 	rayCastParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayCastParams.FilterDescendantsInstances = { model1 } -- we filter out the observer from the raycast
+	rayCastParams.FilterDescendantsInstances = filterDes -- we filter out the observer from the raycast
 
 	for i, bodyPart in parts do -- checks all the parts in the table
 		if not bodyPart:IsA("BasePart") then
 			continue
 		end
 		local corners = getPartCorners(bodyPart) -- gets all the corners of the part
+
 		for i, point in corners do
-			local dir = (point - pos).Unit --distance between the point and the observer
-			local result = workspace:Raycast(pos, dir * maxdis, rayCastParams) -- raycasting from the observer to the point
+			local startRay = pos -- the starting point of the ray
+
+			local result -- raycasting from the observer to the point
+			repeat
+				result = workspace:Raycast(startRay, (point - startRay), rayCastParams) -- checking whether something is in the way
+				if result then -- if something is in between
+					table.insert(filterDes, result.Instance) -- we will add the new hit part into our filter , so we dont get the same part as our result
+					rayCastParams.FilterDescendantsInstances = filterDes -- changing the filterDesc
+				end
+			until not result or result.Instance.Transparency == 0 -- until we find no result or the part which is in between is completely visible
+
+			--logic is if the thing we hit can be seen through , the LOS doesn't get affected
 			return result
 		end
 	end
 end
 
+--this will be our cone case
 local function visionScan(model, Position, maxdis, angle)
 	local head = model.Head --we will use the head as our point of view
 
@@ -71,20 +86,22 @@ local function visionScan(model, Position, maxdis, angle)
 
 	local dist = direction.Magnitude --the distance from target to base
 	local unit = direction.Unit -- making the direction  a unit vector
-	local dotpro = basis:Dot(unit) -- getting the dot product
+	local dotpro = basis:Dot(unit) -- if the vectors arent unit , we will get result greater than 1 and less than 1 , which will mess up our angle logic
 
 	if dotpro > maxcos and maxdis > dist then --if dotpro is greater than the max cos ,it means the angle of the dotpro is less than the angle of maxcos
 		return true
 	end
 end
 
---constructor
+--constructor of our npc class
 function npcClass.new(Type)
 	--creating the npc object ,with janitor to clear up the data
 	local npc = setmetatable({ _janitor = Janitor.new() }, npcClass)
+	local npcData = npcDataModule[Type]
 
-	local model = npcDataModule[Type].model:Clone() -- creating the model  for our npc object
-	model.Parent = workspace.mobs
+	local model = npcData.model:Clone() -- getting the model from the serverStorage and creating a clone for our npc
+	model.Humanoid.WalkSpeed = npcData.speed
+	model.Parent = workspace.mobs --mobs will hold all of our  hostile npc
 
 	--properties for our npc object
 	npc.id = model.Name :: string
@@ -95,7 +112,7 @@ function npcClass.new(Type)
 	npc.HumanoidRootPart = model:WaitForChild("HumanoidRootPart") :: Part
 	npc.target = nil :: Instance? -- using ? cuz it may as well be nil
 	npc.isDead = false
-	npc.state = "Idle"
+	npc.state = "idle"
 	npc.connections = {}
 	npc.thinking = 0
 	npc.idleTime = 0
@@ -118,7 +135,7 @@ function npcClass:canSeeEnemy(enemy)
 
 	local result = LOS(self.model, enemy, maxdis) --using our LINEOFSIGHT function
 
-	if result and result.Instance.Parent == enemy then --if raycast hit something and that something is one of the enemies part
+	if result and result.Instance.Parent == enemy then --if raycast hit something and that something is one of the enemies part , then we can be sure there is nothing in between the blocking the view
 		return true
 	end
 end
@@ -127,42 +144,38 @@ end
 function npcClass:canBeSeen(enemy, enemyVision, position)
 	local part = self.hitbox:Clone() --I am cloning the npc's hitbox so we can  accurately calculate if the  position can be seen by the enemy
 
-	local scan = visionScan(enemy, position + (Vector3.yAxis * (position.Y + part.Size.Y / 2)), 100, 65)
+	local scan = visionScan(enemy, position + (Vector3.yAxis * (position.Y + part.Size.Y / 2)), 100, 65) --using our cone vision to scan the position, 100 is the max distance , 65 is the angle
 
 	if not scan then
 		return
-	end
+	end -- if the position isnt even in the vision cone of the player , we will just end the function ,returing nil
 
-	part.Weld:Destroy()
+	part.Weld:Destroy() --destroying the weld so moving the part wont affect our npc model
 	part.Anchored = true
 	part.Position = position + (Vector3.yAxis * (position.Y + part.Size.Y / 2))
 	part.Parent = workspace
 
-	local result = LOS(enemy, part, enemyVision)
+	local result = LOS(enemy, part, enemyVision) -- checking if the player has LOS with the point
 
-	if result and result.Instance == part then
-		part:Destroy()
+	if result and result.Instance == part then -- if the  raycast didnt get interreupted , that implies the raycast will hit the hibox
+		part:Destroy() --we dont have use for this
 		return true
 	end
 
 	part:Destroy()
 end
 
---cone cast
+--Npc vision
 function npcClass:visionScan(Position)
 	local npcData = npcDataModule[self.type]
 	local maxdis = npcData.visionRange
-
-	if maxdis == 0 then
-		return
-	end
 
 	local head = self.model:FindFirstChild("Head")
 	if not head then
 		return
 	end
 
-	return visionScan(self.model, Position, maxdis, npcData.visionAngle) -- calling the visionScan function  and returing its value(true or false)
+	return visionScan(self.model, Position, maxdis, npcData.visionAngle) -- checking if the enemy is within the vision cone of the npc
 end
 
 --checks if the player is making a sound , for this to work there is a set of server and local script working together to place the sound in a folder called soundFolder in the player
@@ -170,20 +183,16 @@ function npcClass:soundScan(enemy)
 	local npcData = npcDataModule[self.type]
 	local detectDis = npcData.hearRange
 
-	if detectDis == 0 then
-		return
-	end
-
 	if not enemy:FindFirstChild("Sound") then
 		return
-	end
+	end --incase the sound hasnt been created , we will just stop the function
 
-	local blockage = 0 --no of walks between the plya
-	local maxBlockage = 3
+	local blockage = 0 --no of walks between the enemy and the player
+	local maxBlockage = 3 -- if there is already 3 wall between the player and npc , the sound will be too faint to be heared by the enemy
 
 	local maxdis = (self.HumanoidRootPart.Position - enemy.HumanoidRootPart.Position).Magnitude
 
-	local maxLoudness = 0 --the most loudest sound player is making rn
+	local maxLoudness = 0 --the most loudest sound player is making rightnow
 	for i, sound in enemy.Sound:GetChildren() do
 		if not sound:IsA("NumberValue") then
 			continue
@@ -199,12 +208,12 @@ function npcClass:soundScan(enemy)
 	local rayStart = self.model.HumanoidRootPart.Position --raycast start initally will be the npc's Position
 	local rayEnd = enemy.HumanoidRootPart.Position -- the raycast end will be always the enemy's position
 
-	for i = 0, maxBlockage do -- we will only detect till the maxblockage
+	for i = 0, maxBlockage do -- we will only check  till the maxblockage
 		local result = workspace:Raycast(rayStart, (rayEnd - rayStart) * maxdis, raycastParams) -- raycasting from the inital to the final positon
 
 		if result then
 			blockage += 1 -- if we got a hit , we will  add 1 to the blockage
-			table.insert(filterList, result.Instance)
+			table.insert(filterList, result.Instance) -- we fitler the wall we just hit right now
 			raycastParams.FilterDescendantsInstances = filterList
 			rayStart = result.Position -- this will become our new rayStart
 		else
@@ -215,35 +224,44 @@ function npcClass:soundScan(enemy)
 	local currDetectDis = (maxLoudness * detectDis / 10) * ((maxBlockage - blockage / maxBlockage) * 100) --calculating the distance the npc can hear the player
 
 	if currDetectDis >= detectDis then --if the sound can be heard far away  from the detectDis , that means the enemy can hear the player
-		print("Deteced by sound")
 		return true
 	end
 end
 
-function npcClass:idle()
-	if self.target then
+--state Machine(setting the state)
+function npcClass:setState(state)
+	if self.state == state then
 		return
+	end -- if the state is already the same , we will not do anything
+	if self.states[self.state].exit then -- if the current state has a exit function we will call it (these functions are held in the child classes)
+		self.states[self.state].exit(self)
 	end
 
+	self.state = state -- changing our npc's state to the current state
+
+	if self.states[self.state].enter then --if there is a enter state function , we call it
+		self.states[self.state].enter(self)
+	end
+end
+
+--wandering around the map randomly
+function npcClass:wander()
 	local npcData = npcDataModule[self.type]
 	local wanderDistance = npcData.wanderingDistance
 
-	if wanderDistance == 0 then
-		return
-	end
+	--getting the random coordinates (x,z)
+	local x = math.random(math.round(wanderDistance / 2), wanderDistance) * (-1) ^ (math.random(0, 1))
+	local z = math.random(math.round(wanderDistance / 2), wanderDistance) * (-1) ^ (math.random(0, 1))
 
-	self.state = "Idle"
+	-- the actual position the npc will walk to
+	local wanderPosition = self.HumanoidRootPart.Position + Vector3.new(x, 0, z)
 
-	local wanderPosition = self.HumanoidRootPart.Position
-		+ Vector3.new(math.random(-wanderDistance, wanderDistance), 0, math.random(-wanderDistance, wanderDistance))
-
-	self:makePath(wanderPosition) -- moving the npc to the wanderPosition
+	self:makePath(wanderPosition) -- making a path to the wander Position
 end
 
 --Scanning nearby player
 function npcClass:playerScan()
 	local target
-
 	for i, player in game.Players:GetPlayers() do -- going through players one by one  ,but meaningless as the system rightnow is made for singular player
 		local enemy = player.Character
 
@@ -252,22 +270,16 @@ function npcClass:playerScan()
 		end --if the character isnt loaded yet , we will skip that player
 
 		if self:visionScan(enemy.HumanoidRootPart.Position) then --checking if the player is within the vision of the npc
-			print("IN VISION")
 			if self:canSeeEnemy(enemy) then -- making sure there is nothing in between the player and the enemy
-				print(" CAN SEE")
 				target = enemy
 			end
 		end
 
-		if self:soundScan(enemy) then -- seeing if the player is within the
-			print("CAN HEAR SOUNDDDDD")
+		if self:soundScan(enemy) then -- seeing if the npc can hear the player
 			target = enemy
 		end
 	end
 
-	if not target then --checking if the npc saw  or heard the playe
-		print("NO Target")
-	end
 	return target
 end
 
@@ -285,7 +297,7 @@ function npcClass:move()
 	if (self.path[self.currIndex] - self.HumanoidRootPart.Position).Magnitude < 2 then -- if the distance between the next point and the player is small , we will move to the nextpoint directly so we will avoid stu
 		if #self.path == self.currIndex then -- if the currIndex is already at the end of the path , we will stop moving
 			self.Humanoid:MoveTo(self.HumanoidRootPart.Position) -- to stop the enemy from moving
-			print("self.path IS DONE")
+
 			self.moving = false --movement is also done
 			self.currIndex = 2 -- we skip index 1 as the index 1 is the point where the enemy is already at
 			return
@@ -293,11 +305,8 @@ function npcClass:move()
 
 		self.currIndex += 1 --increasing the value of currIndex , thus  moving the waypoint
 
-		print(#self.path)
-		print(self.currIndex)
-
 		local waypoint = self.path[self.currIndex] -- current waypoint
-		self.Humanoid:MoveTo(waypoint) --moving to the waypoint
+		self.Humanoid.WalkToPoint = waypoint --moving to the waypoint,avoiding moveto cuz it will stop the motion after 8 seconds
 	end
 end
 
@@ -318,19 +327,18 @@ function npcClass:makePath(goalPos)
 	self.lastSavedPosition = goalPos -- this will be the lastPosition the npc was going to
 	self.currIndex = 2 -- skipping the first index as it will be just the npc's position
 
-	self.Humanoid:MoveTo(self.path[self.currIndex]) -- making the npc move to the 2nd currIndex
+	self.Humanoid.WalkToPoint = self.path[self.currIndex]
+	--self.Humanoid:MoveTo() -- making the npc move to the 2nd currIndex
 
 	self.moving = true -- setting it to true so we can know the npc is on the movement
 end
 
 --makign the npc follow the enemy
 function npcClass:follow(target)
-	self.target = target -- setting the target
+	--self.target = target -- setting the target
 	local goalPos = target.HumanoidRootPart.Position --this will be the goal of our pathfinding
 
 	if not self.lastSavedPosition or (self.lastSavedPosition - goalPos).Magnitude > 1 then -- if there was no path before or the player has moved away from its position  , we create a path
-		print("MOVING")
-		self.state = "Follow" -- setting state to follow
 		self:makePath(goalPos) -- making the path to the goalPosition
 	end
 end
