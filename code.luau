@@ -209,7 +209,7 @@ function npcClass:soundScan(enemy)
 	local rayEnd = enemy.HumanoidRootPart.Position -- the raycast end will be always the enemy's position
 
 	for i = 0, maxBlockage do -- we will only check  till the maxblockage
-		local result = workspace:Raycast(rayStart, (rayEnd - rayStart) * maxdis, raycastParams) -- raycasting from the inital to the final positon
+		local result = workspace:Raycast(rayStart, (rayEnd - rayStart) , raycastParams) -- raycasting from the inital to the final positon
 
 		if result then
 			blockage += 1 -- if we got a hit , we will  add 1 to the blockage
