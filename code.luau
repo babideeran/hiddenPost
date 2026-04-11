@@ -221,8 +221,9 @@ function npcClass:soundScan(enemy)
 		end
 	end
 
-	local currDetectDis = (maxLoudness * detectDis / 10) * ((maxBlockage - blockage / maxBlockage) * 100) --calculating the distance the npc can hear the player
-
+	
+	local currDetectDis = (maxLoudness*detectDis/10)*((maxBlockage-blockage/maxBlockage) ) --calculating the distance the npc can hear the player
+	
 	if currDetectDis >= detectDis then --if the sound can be heard far away  from the detectDis , that means the enemy can hear the player
 		return true
 	end
