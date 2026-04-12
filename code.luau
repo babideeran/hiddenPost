@@ -1,5 +1,5 @@
 local npcClass = {}
-npcClass.__index = npcClass
+npcClass.__index = npcClass -- this will help the engine know where to look for the method if such method doesnt exist in our instance
 
 local Janitor = require(game.ReplicatedStorage.modules.Janitor) --cleaner
 
@@ -11,10 +11,10 @@ local pathFinding = require(game.ServerStorage.modules.pathFinding) -- my own A*
 --gets all the  corner of  the part
 local function getPartCorners(part)
 	local cframe = part.CFrame
-	local size = part.Size * 0.5
+	local size = part.Size * 0.5 
 	local x, y, z = size.X, size.Y, size.Z
 
-	local corners = {
+	local corners = { --this gets all the corner of a part (assuming its a cuboid  , ) for a non cuboid shape  hitbox or boundingbox will be used
 		cframe * Vector3.new(x, y, z),
 		cframe * Vector3.new(x, y, -z),
 		cframe * Vector3.new(x, -y, z),
@@ -360,8 +360,8 @@ function npcClass:Destroy()
 	--I am using janior to clean up the npc effectively
 	local janitor = self._janitor
 	if janitor then
-		janitor:Destroy()
-		self._janitor = nil
+		janitor:Destroy() 
+		self._janitor = nil  
 	end
 end
 
